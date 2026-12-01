@@ -2651,108 +2651,138 @@ class BPASS(SSPBase):
 
 
 class FSPS(SSPBase):
-    """
-    FSPS SSP models (Flexible Stellar Population Synthesis).
+    """FSPS single-stellar-population grids in the PST FITS format.
 
-    SSP grids computed with FSPS (Conroy, Gunn & White 2009; Conroy & Gunn
-    2010) through python-fsps, on the native age and metallicity grid of the
-    isochrones, for a given fraction of blue horizontal branch stars
-    (``fbhb``). Each value of ``fbhb`` is stored in a separate file.
-
-    See ``ssp_installation/fsps/make_fsps_grid.py`` for instructions on how to
-    build the files used by PST.
+    By default, load the metallicity-dependent hot-star grid produced by
+    ``make_fsps_grid.py`` (Conroy & Gunn 2010 for fbhb(Z), and Peacock et al.
+    2017 for constant sbss=0.2). Alternatively, pass a numerical ``fbhb`` to
+    load a legacy grid with a fixed blue-horizontal-branch fraction.
 
     Parameters
     ----------
-    fbhb : float, optional
-        Fraction of horizontal branch stars in the blue horizontal branch.
-        Default is 0.0. It must match one of the files available in ``path``
-        (see :meth:`list_models`).
+    fbhb : float or None, optional
+        If None (default), load ``*_hotstars_default.fits`` containing
+        metallicity-dependent ``fbhb`` and ``sbss``. If a number in [0, 1],
+        load the corresponding ``*_fbhb{fbhb:.2f}.fits`` fixed-fbhb grid.
+        The string ``'default'`` is accepted as an alias for None.
     isochrone : str, optional
-        Isochrones used by FSPS (case-insensitive). Default is 'MIST'.
+        Isochrone library (default 'MIST').
     stellar_library : str, optional
-        Stellar spectral library used by FSPS (case-insensitive). Default is
-        'C3K_HR'.
-    imf : str, optional
-        Initial mass function: 'kroupa' (default), 'chabrier' or 'salpeter'.
+        Stellar spectral library (default 'C3K_HR').
+    imf : {'salpeter', 'chabrier', 'kroupa'}, optional
+        Initial mass function (default 'kroupa').
     path : str or None, optional
-        Directory containing the PST FSPS FITS files. If None (default), the
-        package default path plus 'FSPS' subdirectory is used.
+        Location of the PST FSPS FITS files. If None, use the 'FSPS'
+        subdirectory of the package default SSP path.
     load_properties : bool, optional
-        If True (default), load the mass fractions, bolometric luminosities
-        and ionising photon rates.
+        Also load stellar/remnant mass fractions, bolometric luminosities,
+        and ionising photon rates (default True).
     verbose : bool, optional
-        If True (default), print informational messages during initialization.
+        Print the model loaded (default True).
 
-    Example
-    -------
-    >>> from pst.SSP import FSPS
-    >>> ssp = FSPS(fbhb=0.25)
-    >>> print(ssp.metallicities, ssp.log_ages_yr)
-    >>> sed = ssp.L_lambda[-3, 100]  # solar metallicity, log(age/yr) = 10
+    Attributes
+    ----------
+    hot_stars_mode : {'default', 'fixed'}
+        Hot-star prescription used to generate the grid.
+    fbhb : float or None
+        Scalar fixed blue-HB fraction; None for the default varying grid.
+    fbhb_grid, sbss_grid : ndarray
+        The actual values of both FSPS parameters at each metallicity,
+        aligned with ``metallicities``.
+    sbss : float or None
+        Scalar specific BSS frequency if identical at all metallicities;
+        otherwise None.
+    fsps_parameters : dict
+        FSPS settings recorded at grid-generation time.
+
+    Examples
+    --------
+    >>> ssp = FSPS()              # Default metallicity-dependent prescription
+    >>> ssp.fbhb_grid              # fbhb(Z), one value per native Z
+    >>> ssp.sbss_grid              # sbss(Z), normally 0.2
+    >>> old_grid = FSPS(fbhb=0.25)  # Legacy fixed prescription
 
     Notes
     -----
-    - ``L_lambda`` has shape ``(n_metallicities, n_ages, n_wavelengths)`` and
-      is given in Lsun / Angstrom per Msun **formed**. FSPS uses
-      Lsun = 3.839e33 erg/s; the files are rescaled to the astropy (IAU 2015)
-      value, 3.828e33 erg/s.
-    - The native wavelengths are in vacuum; they are converted to
-      ``wavelength_medium`` when loaded.
-    - The default files only cover the high-resolution range of C3K_HR
-      (3000-10000 Angstrom, R ~ 3000). The ionising photon rates were computed
-      from the full FSPS spectra before the wavelength cut, so
-      :meth:`get_ionising_photon_rate` must not be used with these models.
-    - ``returned_mass_frac`` is ``1 - (living stars + remnants)``, so
-      ``current_mass`` includes the stellar remnants, whose mass is given by
-      ``remnant_mass_frac``.
-    - FSPS does not provide supernova rates: ``supernova_rate`` is None.
-    - The blue horizontal branch only affects SSPs older than 10^9.5 yr. With
-      MIST isochrones ``fbhb=0`` keeps the native horizontal branch of the
-      isochrones, whereas any ``fbhb>0`` first moves every HB star to the red
-      clump, so ``fbhb=0`` is not the limit of small ``fbhb``.
-    - The models do not include nebular emission nor dust attenuation.
-    - The FSPS parameters used to build the grid are stored in
-      ``fsps_parameters``.
+    - Spectral cube: (metallicity, age, wavelength), IAU Lsun / Angstrom
+      per Msun initially formed. Wavelengths are in vacuum in the FITS file.
+    - The standard high-resolution grids store 3000--10000 Angstrom only;
+      the precomputed ionising photon rates use the *full* FSPS spectrum.
+      Do not recompute the rates from the wavelength-cut SED.
+    - ``fbhb=0`` preserves the native MIST/BaSTI horizontal branch, whereas
+      nonzero ``fbhb`` replaces the default HB morphology in FSPS. The
+      small-positive-fbhb limit is therefore discontinuous.
+    - FSPS applies the extra hot HB/BSS components only at old ages
+      (typically log10(age/yr) >= 9.5 in the generating FSPS version).
+    - The spectra do not contain nebular emission or dust attenuation;
+      supernova rates are not provided.
 
     References
     ----------
-    Conroy, C., Gunn, J. E. & White, M. (2009). The Propagation of Uncertainties in Stellar Population Synthesis Modeling. I. `ApJ, 699, 486 <https://ui.adsabs.harvard.edu/abs/2009ApJ...699..486C>`_.
-
-    Conroy, C. & Gunn, J. E. (2010). The Propagation of Uncertainties in Stellar Population Synthesis Modeling. III. `ApJ, 712, 833 <https://ui.adsabs.harvard.edu/abs/2010ApJ...712..833C>`_.
+    Conroy, Gunn & White (2009), ApJ, 699, 486.
+    Conroy & Gunn (2010), ApJ, 712, 833.
+    Peacock et al. (2017), MNRAS, 470, 2652.
     """
+
     _imfs = ("salpeter", "chabrier", "kroupa")
 
-    def __init__(self, fbhb=0.0, isochrone="MIST", stellar_library="C3K_HR",
+    def __init__(self, fbhb=None, isochrone="MIST", stellar_library="C3K_HR",
                  imf="kroupa", path=None, load_properties=True, verbose=True):
         if imf.lower() not in self._imfs:
             raise NameError(f"Unrecognized IMF: {imf}. "
                             f"Available IMFs: {self._imfs}")
+
         self.imf = imf.lower()
         self.isochrone = isochrone.upper()
         self.stellar_library = stellar_library.upper()
-        self.fbhb = float(fbhb)
 
-        if path is None:
-            self.path = os.path.join(self.default_path, "FSPS")
+        if fbhb is None or (isinstance(fbhb, str)
+                            and fbhb.lower() == "default"):
+            self.fbhb = None
+            self.hot_stars_mode = "default"
         else:
-            self.path = path
-        filename = os.path.join(self.path, self._filename(
-            isochrone, stellar_library, imf, self.fbhb))
-        if not os.path.isfile(filename):
+            try:
+                self.fbhb = float(fbhb)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("fbhb must be a number in [0, 1], None, "
+                                 "or 'default'") from exc
+            if not np.isfinite(self.fbhb) or not 0 <= self.fbhb <= 1:
+                raise ValueError(f"fbhb must be in [0, 1]; got {fbhb!r}")
+            self.hot_stars_mode = "fixed"
+
+        self.path = (os.path.join(self.default_path, "FSPS") if path is None
+                     else os.fspath(path))
+        self.filename = os.path.join(
+            self.path,
+            self._filename(self.isochrone, self.stellar_library,
+                           self.imf, self.fbhb),
+        )
+        if not os.path.isfile(self.filename):
             available = self.list_models(self.path)
             raise FileNotFoundError(
-                f"FSPS file not found: {filename}\nAvailable files in "
-                f"{self.path}: {available}\nBuild the models with "
-                "ssp_installation/fsps/make_fsps_grid.py")
-        if verbose:
-            print(f"> Initialising FSPS models ({self.isochrone}, "
-                  f"{self.stellar_library}, IMF={self.imf}, "
-                  f"fbhb={self.fbhb:g})")
+                f"FSPS file not found: {self.filename}\n"
+                f"Available files in {self.path}: {available}\n"
+                "Generate the default grid using make_fsps_grid.py "
+                "(without --hot-stars fixed), or select an existing "
+                "numerical fbhb value."
+            )
 
-        with fits.open(filename) as hdul:
+        if verbose:
+            description = ("metallicity-dependent hot stars"
+                           if self.fbhb is None
+                           else f"fixed fbhb={self.fbhb:g}")
+            print(f"> Initialising FSPS models ({self.isochrone}, "
+                  f"{self.stellar_library}, IMF={self.imf}, {description})")
+
+        with fits.open(self.filename) as hdul:
             header = hdul[0].header
             self.solar_metallicity = header.get("ZSOL")
+            stored_mode = str(header.get("HOTMODE", "fixed")).lower()
+            if stored_mode != self.hot_stars_mode:
+                raise ValueError(
+                    f"{self.filename}: header HOTMODE={stored_mode!r}, but "
+                    f"requested {self.hot_stars_mode!r} prescription")
+
             wavelength = np.array(hdul["WAVE"].data, dtype=float) << u.Angstrom
             self.wavelength = convert_wavelength_medium(
                 wavelength, header.get("WAVEMED", "vacuum"),
@@ -2760,21 +2790,63 @@ class FSPS(SSPBase):
             self.log_ages_yr = np.array(hdul["LOGAGE"].data, dtype=float)
             self.ages = 10**self.log_ages_yr << u.yr
             props = hdul["PROP"].data
-            self.metallicities = (np.array(props["Z"], dtype=float)
-                                  << u.dimensionless_unscaled)
+            z = np.array(props["Z"], dtype=float)
+            self.metallicities = z << u.dimensionless_unscaled
             self.L_lambda = (np.array(hdul["SED"].data, dtype=np.float32)
                              << u.Lsun / u.Angstrom / u.Msun)
+
+            # HOTSTARS records the actual fbhb/sbss applied at each metallicity.
+            # New fixed files also contain it; older fixed files do not.
+            if "HOTSTARS" in hdul:
+                hot = hdul["HOTSTARS"].data
+                hot_z = np.array(hot["Z"], dtype=float)
+                if hot_z.shape != z.shape or not np.allclose(
+                        hot_z, z, rtol=1e-10, atol=0):
+                    raise ValueError("HOTSTARS.Z does not match PROP.Z")
+                self.fbhb_grid = np.array(hot["FBHB"], dtype=float)
+                self.sbss_grid = np.array(hot["SBSS"], dtype=float)
+                self.logzsol_grid = np.array(hot["LOGZSOL"], dtype=float)
+            elif self.hot_stars_mode == "fixed":
+                # Backward compatibility with files generated by the old script.
+                self.fbhb_grid = np.full(z.size, float(header.get(
+                    "FBHB", self.fbhb)))
+                self.sbss_grid = np.full(z.size, float(header.get("SBSS", 0.0)))
+                self.logzsol_grid = (np.log10(z / self.solar_metallicity)
+                                     if self.solar_metallicity is not None
+                                     and self.solar_metallicity > 0 else None)
+            else:
+                raise ValueError(
+                    f"{self.filename}: a default grid must contain the "
+                    "HOTSTARS extension")
+
+            if (not np.all(np.isfinite(self.fbhb_grid))
+                    or not np.all(np.isfinite(self.sbss_grid))
+                    or np.any((self.fbhb_grid < 0) | (self.fbhb_grid > 1))
+                    or np.any(self.sbss_grid < 0)):
+                raise ValueError("Invalid FBHB/SBSS values in the SSP grid")
+            if self.hot_stars_mode == "fixed" and not np.allclose(
+                    self.fbhb_grid, self.fbhb, atol=1e-8, rtol=0):
+                raise ValueError("Stored FBHB values differ from requested fbhb")
+            self.sbss = (float(self.sbss_grid[0])
+                         if np.allclose(self.sbss_grid, self.sbss_grid[0])
+                         else None)
+
             if "FSPSPAR" in hdul:
                 parameters = hdul["FSPSPAR"].data
+
+                def as_text(value):
+                    return (value.decode().strip() if isinstance(value, bytes)
+                            else str(value).strip())
+
                 self.fsps_parameters = {
-                    str(name).strip(): str(value).strip() for name, value
-                    in zip(parameters["NAME"], parameters["VALUE"])}
+                    as_text(name): as_text(value) for name, value in
+                    zip(parameters["NAME"], parameters["VALUE"])}
             else:
                 self.fsps_parameters = {}
 
             if load_properties:
                 def column(name):
-                    """(n_metallicities, n_ages) property grid."""
+                    """Return a (n_metallicities, n_ages) property array."""
                     return np.array(props[name], dtype=float)
 
                 self.returned_mass_frac = 1.0 - column("STELLAR_MASS_FRAC")
@@ -2784,29 +2856,27 @@ class FSPS(SSPBase):
                 dex_unit = u.dex(u.s**-1 / u.Msun)
                 self.log_ionising_HI_photons = column("LOG_Q_HI") << dex_unit
                 self.log_ionising_HeI_photons = column("LOG_Q_HEI") << dex_unit
-                self.log_ionising_HeII_photons = (column("LOG_Q_HEII")
-                                                  << dex_unit)
+                self.log_ionising_HeII_photons = column("LOG_Q_HEII") << dex_unit
 
+        suffix = ("hotstars_default" if self.fbhb is None
+                  else f"fbhb{self.fbhb:.2f}")
         self.name = (f"FSPS_{self.isochrone}_{self.stellar_library}_"
-                     f"{self.imf}_fbhb{self.fbhb:.2f}")
+                     f"{self.imf}_{suffix}")
 
     @staticmethod
-    def _filename(isochrone, stellar_library, imf, fbhb):
-        return (f"fsps_{isochrone.lower()}_{stellar_library.lower()}_"
-                f"{imf.lower()}_fbhb{fbhb:.2f}.fits")
+    def _filename(isochrone, stellar_library, imf, fbhb=None):
+        prefix = (f"fsps_{isochrone.lower()}_{stellar_library.lower()}_"
+                  f"{imf.lower()}")
+        return (f"{prefix}_hotstars_default.fits" if fbhb is None
+                else f"{prefix}_fbhb{fbhb:.2f}.fits")
 
     @classmethod
     def list_models(cls, path=None):
-        """Return the sorted names of the FSPS files available in ``path``.
-
-        If ``path`` is None, the package default path plus 'FSPS'
-        subdirectory is used.
-        """
+        """Return sorted FSPS filenames, including default and fixed grids."""
         if path is None:
             path = os.path.join(cls.default_path, "FSPS")
-        return sorted(os.path.basename(f)
-                      for f in glob(os.path.join(path, "fsps_*.fits")))
-
+        return sorted(os.path.basename(filename)
+                      for filename in glob(os.path.join(path, "fsps_*.fits")))
 
 if __name__ == '__main__':
     # ssp = PopStar(IMF='cha_0.15_100')
